@@ -1,0 +1,1495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoDash Runner</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Use a blocky, digital-style font */
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+        
+        body {
+            font-family: 'Press+Start+2P', cursive;
+            background-color: #111;
+            color: #fff;
+            overflow: hidden; /* Prevent scrolling */
+        }
+        canvas {
+            display: block;
+            background-color: #1a1a1a; /* Darker background */
+            /* Neon glow effect */
+            box-shadow: 0 0 20px #0ff, 0 0 30px #0ff;
+            border: 2px solid #0ff;
+            border-radius: 8px;
+            /* Ensure canvas scales nicely */
+            max-width: 1000px;
+            width: 100%;
+        }
+        /* Custom button style for the game theme */
+        .btn-neon {
+            background-color: #0ff;
+            color: #111;
+            border: 2px solid #0ff;
+            box-shadow: 0 0 10px #0ff, 0 0 20px #0ff;
+            transition: all 0.3s ease;
+        }
+        .btn-neon:hover {
+            background-color: #111;
+            color: #0ff;
+        }
+        .btn-neon-red {
+            background-color: #f00;
+            color: #fff;
+            border: 2px solid #f00;
+            box-shadow: 0 0 10px #f00, 0 0 20px #f00;
+        }
+        .btn-neon-red:hover {
+            background-color: #111;
+            color: #f00;
+        }
+        .btn-neon-green {
+            background-color: #0f0;
+            color: #111;
+            border: 2px solid #0f0;
+            box-shadow: 0 0 10px #0f0, 0 0 20px #0f0;
+        }
+        .btn-neon-green:hover {
+            background-color: #111;
+            color: #0f0;
+        }
+        .btn-locked {
+            background-color: #444;
+            color: #888;
+            border: 2px solid #555;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <div class="relative w-full max-w-[1000px]">
+        <!-- Game Canvas -->
+        <canvas id="gameCanvas" width="1000" height="600"></canvas>
+        <div id="uiContainer" class="absolute top-4 left-4 text-2xl text-cyan-400" style="display: none;">
+            Level: <span id="levelName">1</span> | Mode: <span id="modeName">Cube</span>
+        </div>
+
+        <!-- Level Select Screen -->
+        <div id="levelSelectScreen" class="absolute inset-0 bg-black/90 flex flex-col items-center justify-center rounded-lg p-8">
+            <h1 class="text-6xl text-cyan-400 mb-2" style="text-shadow: 0 0 10px #0ff;">GeoDash</h1>
+            <h2 class="text-4xl text-white mb-6">Runner</h2>
+            <h3 class="text-lg text-gray-400 mb-10">Made by Siddharth Sriram</h3>
+            <div id="levelSelectContainer" class="grid grid-cols-1 sm:grid-cols-3 gap-6">
+                <p class="text-white col-span-3 text-center">Loading Levels...</p>
+            </div>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="gameOverScreen" class="absolute inset-0 bg-black/90 flex-col items-center justify-center rounded-lg p-8 hidden">
+            <h1 class="text-6xl text-red-500 mb-12" style="text-shadow: 0 0 10px #f00;">CRASHED!</h1>
+            <div class="flex gap-6">
+                <button id="retryButton" class="btn-neon-red text-2xl py-4 px-8 rounded-lg">Retry</button>
+                <button id="menuButtonGameOver" class="btn-neon text-2xl py-4 px-8 rounded-lg">Menu</button>
+            </div>
+        </div>
+
+        <!-- Level Complete Screen -->
+        <div id="levelCompleteScreen" class="absolute inset-0 bg-black/90 flex-col items-center justify-center rounded-lg p-8 hidden">
+            <h1 class="text-6xl text-green-400 mb-12" style="text-shadow: 0 0 10px #0f0;">LEVEL CLEAR!</h1>
+            <div class="flex gap-6">
+                <button id="nextLevelButton" class="btn-neon-green text-2xl py-4 px-8 rounded-lg">Next Level</button>
+                <button id="menuButtonComplete" class="btn-neon text-2xl py-4 px-8 rounded-lg">Menu</button>
+            </div>
+            <h2 id="gameCompleteText" class="text-4xl text-white mt-12 hidden">You beat all levels!</h2>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- Firebase Imports ---
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Setup ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // UI Elements
+        const uiContainer = document.getElementById('uiContainer');
+        const levelNameUI = document.getElementById('levelName');
+        const modeNameUI = document.getElementById('modeName'); // For showing 'Cube' or 'Ship'
+        const levelSelectScreen = document.getElementById('levelSelectScreen');
+        const levelSelectContainer = document.getElementById('levelSelectContainer');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const levelCompleteScreen = document.getElementById('levelCompleteScreen');
+        const retryButton = document.getElementById('retryButton');
+        const nextLevelButton = document.getElementById('nextLevelButton');
+        const menuButtonGameOver = document.getElementById('menuButtonGameOver');
+        const menuButtonComplete = document.getElementById('menuButtonComplete');
+        const gameCompleteText = document.getElementById('gameCompleteText');
+
+        // --- Game Constants ---
+        const PLAYER_SIZE = 40;
+        const GROUND_Y = canvas.height - 50;
+        const ROOF_HEIGHT = 50; // New constant for solid roof
+        const GRAVITY = 0.8;
+        const JUMP_STRENGTH = -16;
+        const SCROLL_SPEED = 7; // Slightly faster
+        const OBSTACLE_SIZE = 50;
+
+        // --- Ship Physics Constants ---
+        const SHIP_LIFT = 1.2;
+        const SHIP_MAX_FALL_SPEED = 8;
+        const SHIP_MAX_LIFT_SPEED = -10;
+
+        // --- New Mode Physics Constants ---
+        const UFO_FLAP_STRENGTH = -12; // How high the UFO 'flaps'
+        
+        // --- Game State ---
+        let player, cameraX, currentLevel, currentLevelIndex, gameState, animationFrameId;
+        let backgroundStars = [];
+        let isPlayerHoldingJump = false; // For ship controls
+
+        // --- Firebase State ---
+        let db, auth, userId, isAuthReady = false, highestLevelUnlocked = 0;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        const GAME_STATES = {
+            MENU: 'MENU',
+            PLAYING: 'PLAYING',
+            GAME_OVER: 'GAME_OVER',
+            LEVEL_COMPLETE: 'LEVEL_COMPLETE'
+        };
+
+        // --- Level Data ---
+        // 'b' = block, 's' = spike (ground), 'r' = spike (roof)
+        // 'p_ship' = ship portal, 'p_cube' = cube portal
+        // 'p_ufo' = ufo portal (NEW), 'p_ball' = ball portal (NEW)
+        const levelDefinitions = [
+            // Level 1: Longer intro + First Ship Section (Now 8000 length)
+            {
+                length: 8000,
+                layout: [
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 900, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 1200, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1250, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1600, y: GROUND_Y - (OBSTACLE_SIZE * 2), type: 'b' },
+                    { x: 1600, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 1900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    // Ship Portal
+                    { x: 2200, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Ship Section - Now harder
+                    { x: 2500, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 2800, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 3100, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' }, // Higher block
+                    { x: 3400, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' }, // Lower block
+                    { x: 3700, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3800, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 4000, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 4100, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    // Cube Portal
+                    { x: 4500, y: ROOF_HEIGHT, type: 'p_cube' },
+                    // Cube Section - Extended - FIXED IMPOSSIBLE JUMP
+                    { x: 4800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4850, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    // Fixed 3-block wall, now a staircase
+                    { x: 5100, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5150, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5150, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    { x: 5200, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5200, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    // { x: 5200, y: GROUND_Y - OBSTACLE_SIZE * 3, type: 'b' }, // Removed 3rd block
+                    { x: 5400, y: ROOF_HEIGHT, type: 'r' },
+                    // New UFO Section
+                    { x: 5500, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 5800, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 6000, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 6200, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 6400, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    // Cube Portal
+                    { x: 6600, y: ROOF_HEIGHT, type: 'p_cube' },
+                    { x: 6800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6850, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                ]
+            },
+            // Level 2: Tighter Gaps + Ship Tunnels (Now 10000 length)
+            {
+                length: 10000,
+                layout: [
+                    { x: 500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 700, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    { x: 900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 950, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1300, y: ROOF_HEIGHT, type: 'r' }, // Roof spike
+                    // Ship Portal
+                    { x: 1600, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Ship Section: Tunnels - Now harder
+                    { x: 1900, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 1900, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 1950, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 1950, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 2200, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 2200, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 2300, y: GROUND_Y - OBSTACLE_SIZE, type: 's' }, // Spike in tunnel
+                    { x: 2500, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2500, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 2550, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2550, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 2700, y: ROOF_HEIGHT, type: 'r' }, // Spike in tunnel
+                    { x: 2900, y: GROUND_Y - OBSTACLE_SIZE*2.5, type: 'b' }, // Floating block
+                    { x: 3100, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 3100, y: ROOF_HEIGHT+OBSTACLE_SIZE, type: 'b' },
+                    { x: 3100, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' }, // Wall
+                    // Cube Portal
+                    { x: 3500, y: ROOF_HEIGHT, type: 'p_cube' },
+                    // Cube Section - Extended
+                    { x: 3800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3850, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4200, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4250, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4500, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4500, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    { x: 4800, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4850, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    // { x: 4900, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' }, // Removed 3rd block
+                    // New Ball Section
+                    { x: 5200, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 5500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' }, // Spike to jump over
+                    { x: 5700, y: ROOF_HEIGHT, type: 'r' }, // Spike to flip past
+                    { x: 5900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 5950, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6100, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 6150, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 6400, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' }, // Block to flip onto
+                    { x: 6600, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' }, // Block to flip onto (roof)
+                    // Cube Portal
+                    { x: 7000, y: ROOF_HEIGHT, type: 'p_cube' },
+                ]
+            },
+            // Level 3: More Transitions (Now 12000 length)
+            {
+                length: 12000,
+                layout: [
+                    { x: 400, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 450, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 800, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 850, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    // { x: 900, y: GROUND_Y - OBSTACLE_SIZE * 3, type: 'b' }, // Removed 3rd block
+                    // Ship Portal
+                    { x: 1100, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Ship Section - Harder
+                    { x: 1400, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 1450, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 1500, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 1550, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 1700, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 1750, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 1800, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 2000, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2100, y: ROOF_HEIGHT, type: 'r' },
+                    // Cube Portal
+                    { x: 2400, y: ROOF_HEIGHT, type: 'p_cube' },
+                    // Cube Section - Extended
+                    { x: 2700, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2750, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3000, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3000, y: ROOF_HEIGHT, type: 'r' }, // Tunnel
+                    { x: 3050, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3350, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 3350, y: GROUND_Y - OBSTACLE_SIZE*3, type: 's' }, // Added spike on 2nd block
+                    // { x: 3400, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' }, // Removed 3rd block
+                    // { x: 3400, y: GROUND_Y - OBSTACLE_SIZE*4, type: 's' }, // Removed spike
+                    // Ship Portal
+                    { x: 3800, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Ship Section - Harder
+                    { x: 4100, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    { x: 4100, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4400, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 4400, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 4700, y: GROUND_Y - OBSTACLE_SIZE, type: 's' }, // Ship section can have spikes too!
+                    { x: 4750, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 5000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*3.5, type: 'b' }, // Floating block
+                    { x: 5500, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' }, // Floating block
+                    // Cube Portal
+                    { x: 6000, y: ROOF_HEIGHT, type: 'p_cube' },
+                    // Final Cube Section
+                    { x: 6300, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6350, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 6800, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 6800, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    // New Ball Section
+                    { x: 7000, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 7300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' }, // Platform
+                    { x: 7350, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 7400, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 7400, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' }, // Spike on platform
+                    { x: 7700, y: ROOF_HEIGHT, type: 'b' }, // Roof platform
+                    { x: 7750, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 7800, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 7800, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'r' }, // Spike on roof platform
+                    { x: 8100, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 8200, y: ROOF_HEIGHT, type: 'r' },
+                    // New UFO Section
+                    { x: 8500, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 8800, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' }, // Tall column
+                    { x: 8850, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 9100, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' }, // Low column
+                    { x: 9150, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 9400, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 9600, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 9800, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                ]
+            },
+            // Level 4: The Gauntlet (Now 14000 length)
+            {
+                length: 14000,
+                layout: [
+                    { x: 500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 550, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 800, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 850, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1000, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 1000, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    // Ship Portal
+                    { x: 1200, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Ship Gauntlet - Extended and Harder
+                    { x: 1500, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1550, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1700, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1750, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1900, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1950, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2200, y: GROUND_Y - OBSTACLE_SIZE*2.5, type: 'b' }, // Floating block
+                    { x: 2400, y: ROOF_HEIGHT + OBSTACLE_SIZE*2.5, type: 'b' }, // Floating block
+                    { x: 2600, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2600, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 2600, y: ROOF_HEIGHT, type: 'b' }, // Near-wall
+                    { x: 2600, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 2800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2850, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' }, // Wall
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE*4, type: 's' },
+                    { x: 3600, y: ROOF_HEIGHT, type: 'b' }, // Wall
+                    { x: 3600, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 3600, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 3600, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'r' },
+                    // Cube Portal
+                    { x: 4000, y: ROOF_HEIGHT, type: 'p_cube' },
+                    // Cube Gauntlet - Extended
+                    { x: 4300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4300, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4350, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4350, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' }, // Spike in tunnel
+                    { x: 4600, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4650, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 4650, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4950, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 5000, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 5200, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5250, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    // { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' }, // Removed 3rd block
+                    { x: 5500, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5550, y: ROOF_HEIGHT, type: 'r' },
+                    // New Ball Section
+                    { x: 5800, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 6100, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' }, // Tunnel
+                    { x: 6100, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 6150, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 6150, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 6200, y: GROUND_Y - OBSTACLE_SIZE, type: 's' }, // Spike in tunnel
+                    { x: 6400, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' }, // Tunnel
+                    { x: 6400, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 6450, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 6450, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 6500, y: ROOF_HEIGHT, type: 'r' }, // Spike in tunnel (roof)
+                    // New UFO Section
+                    { x: 6800, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 7100, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 7150, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 7300, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 7350, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 7500, y: GROUND_Y - OBSTACLE_SIZE*2.5, type: 'b' },
+                    { x: 7700, y: ROOF_HEIGHT + OBSTACLE_SIZE*2.5, type: 'b' },
+                    { x: 7900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 8100, y: ROOF_HEIGHT, type: 'r' },
+                    // Cube Portal
+                    { x: 8400, y: ROOF_HEIGHT, type: 'p_cube' },
+                ]
+            },
+            // Level 5: Final Challenge (Now 16000 length)
+            {
+                length: 16000,
+                layout: [
+                    { x: 400, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 400, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    { x: 500, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 500, y: GROUND_Y - OBSTACLE_SIZE*3, type: 's' },
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' }, // Changed from 3-high to 2-high
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE*3, type: 's' }, // Spike is now on 2nd block
+                    // Ship Portal
+                    { x: 800, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Ship Section - Harder
+                    { x: 1000, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1100, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1200, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1300, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1450, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1650, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1800, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 1800, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 2100, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 2100, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2300, y: GROUND_Y - OBSTACLE_SIZE*3.5, type: 'b' }, // Floating block
+                    { x: 2300, y: ROOF_HEIGHT + OBSTACLE_SIZE*3.5, type: 'b' }, // Floating block
+                    // Cube Portal
+                    { x: 2600, y: ROOF_HEIGHT, type: 'p_cube' },
+                    // Cube Section - Extended
+                    { x: 2900, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 2900, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 2950, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 2950, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3000, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3050, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3100, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' }, // Spike on tunnel
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3350, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3450, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    // Ship Portal
+                    { x: 3800, y: ROOF_HEIGHT, type: 'p_ship' },
+                    // Final Ship Section - Extended and Harder
+                    { x: 4100, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4150, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4200, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4400, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4450, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4500, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4700, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 4700, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 4900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4900, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5100, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 5100, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*4, type: 'b' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*5, type: 's' },
+                    { x: 5600, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 5600, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 5600, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 5600, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 5600, y: ROOF_HEIGHT + OBSTACLE_SIZE*4, type: 'r' },
+                    { x: 6000, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 6100, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6150, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 6200, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6250, y: ROOF_HEIGHT, type: 'r' },
+                    // New UFO Section
+                    { x: 6500, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 6800, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 6800, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 6800, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 7100, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 7100, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 7100, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 7400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 7450, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 7600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 7650, y: ROOF_HEIGHT, type: 'r' },
+                    // New Ball Section
+                    { x: 8000, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 8300, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' }, // Platform
+                    { x: 8300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 8350, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    { x: 8350, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 8600, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' }, // Roof Platform
+                    { x: 8600, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 8650, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 8650, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 8900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 9000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 9100, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 9200, y: ROOF_HEIGHT, type: 'r' },
+                    // Cube Portal
+                    { x: 9500, y: ROOF_HEIGHT, type: 'p_cube' },
+                ]
+            },
+            // --- NEW LEVEL 6 ---
+            {
+                length: 17000,
+                layout: [
+                    // Cube
+                    { x: 500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 550, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 700, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 750, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 900, y: ROOF_HEIGHT, type: 'r' },
+                    // Ball
+                    { x: 1200, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 1500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1700, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1800, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 2000, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 2300, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    // UFO
+                    { x: 2600, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 2900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3200, y: GROUND_Y - OBSTACLE_SIZE*2.5, type: 'b' },
+                    { x: 3400, y: ROOF_HEIGHT + OBSTACLE_SIZE*2.5, type: 'b' },
+                    { x: 3600, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3650, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    // Ship
+                    { x: 4000, y: ROOF_HEIGHT, type: 'p_ship' },
+                    { x: 4300, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 4300, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 4600, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 4600, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 4900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4950, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 5000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5050, y: ROOF_HEIGHT, type: 'r' },
+                    // Cube
+                    { x: 5500, y: ROOF_HEIGHT, type: 'p_cube' },
+                    { x: 5800, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5800, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5850, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 5850, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 5900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                ]
+            },
+            // --- NEW LEVEL 7 ---
+            {
+                length: 18000,
+                layout: [
+                    // Ball
+                    { x: 400, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 700, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 750, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 900, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 950, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1100, y: GROUND_Y - OBSTACLE_SIZE * 2, type: 'b' },
+                    { x: 1100, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 1300, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 1300, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 1500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    // Ship
+                    { x: 1800, y: ROOF_HEIGHT, type: 'p_ship' },
+                    { x: 2100, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 2100, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2100, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 2400, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 2400, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 2400, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2700, y: GROUND_Y - OBSTACLE_SIZE*2.5, type: 'b' },
+                    { x: 2900, y: ROOF_HEIGHT + OBSTACLE_SIZE*2.5, type: 'b' },
+                    // Cube
+                    { x: 3200, y: ROOF_HEIGHT, type: 'p_cube' },
+                    { x: 3500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3550, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3700, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3750, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    // { x: 3800, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' }, // Removed 3rd block
+                    // UFO
+                    { x: 4100, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 4400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4450, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4650, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4800, y: GROUND_Y - OBSTACLE_SIZE*4, type: 'b' },
+                    { x: 5000, y: ROOF_HEIGHT + OBSTACLE_SIZE*4, type: 'b' },
+                ]
+            },
+            // --- NEW LEVEL 8 ---
+            {
+                length: 19000,
+                layout: [
+                    // UFO
+                    { x: 400, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 700, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 700, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    { x: 900, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 900, y: ROOF_HEIGHT+OBSTACLE_SIZE, type: 'r' },
+                    { x: 1100, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 1300, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    // Ball
+                    { x: 1600, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 1900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1950, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 2000, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 2200, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2200, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    // Cube
+                    { x: 2500, y: ROOF_HEIGHT, type: 'p_cube' },
+                    { x: 2800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2850, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3100, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3150, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3200, y: ROOF_HEIGHT, type: 'r' },
+                    // Ship
+                    { x: 3500, y: ROOF_HEIGHT, type: 'p_ship' },
+                    { x: 3800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3850, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4050, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4200, y: GROUND_Y - OBSTACLE_SIZE*4, type: 'b' },
+                    { x: 4500, y: ROOF_HEIGHT + OBSTACLE_SIZE*4, type: 'b' },
+                    { x: 4800, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 4800, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                ]
+            },
+            // --- NEW LEVEL 9 ---
+            {
+                length: 20000,
+                layout: [
+                    // Cube
+                    { x: 500, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 600, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    { x: 700, y: ROOF_HEIGHT, type: 'r' },
+                    // Ship
+                    { x: 1000, y: ROOF_HEIGHT, type: 'p_ship' },
+                    { x: 1300, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1350, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 1600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1650, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1700, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1900, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 1900, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    // Ball
+                    { x: 2200, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 2500, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 2500, y: GROUND_Y - OBSTACLE_SIZE*2, type: 's' },
+                    { x: 2700, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 2700, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'r' },
+                    { x: 2900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3000, y: ROOF_HEIGHT, type: 'r' },
+                    // UFO
+                    { x: 3300, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 3600, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3600, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 3600, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 3900, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 3900, y: ROOF_HEIGHT + OBSTACLE_SIZE, type: 'b' },
+                    { x: 3900, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 4200, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4400, y: ROOF_HEIGHT, type: 'r' },
+                    // Cube
+                    { x: 4700, y: ROOF_HEIGHT, type: 'p_cube' },
+                ]
+            },
+            // --- NEW LEVEL 10 ---
+            {
+                length: 22000,
+                layout: [
+                    // Ship
+                    { x: 400, y: ROOF_HEIGHT, type: 'p_ship' },
+                    { x: 700, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 750, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 800, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 850, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 950, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 1200, y: GROUND_Y - OBSTACLE_SIZE*4, type: 'b' },
+                    { x: 1500, y: ROOF_HEIGHT + OBSTACLE_SIZE*4, type: 'b' },
+                    // UFO
+                    { x: 1800, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 2100, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2100, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 2300, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 2300, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 2500, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 2700, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    // Ball
+                    { x: 3000, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 3300, y: GROUND_Y - OBSTACLE_SIZE, type: 'b' },
+                    { x: 3300, y: ROOF_HEIGHT, type: 'b' },
+                    { x: 3350, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 3350, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 3500, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 3700, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    // Cube
+                    { x: 4000, y: ROOF_HEIGHT, type: 'p_cube' },
+                    { x: 4300, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4350, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4450, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 4600, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4650, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4700, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 4750, y: ROOF_HEIGHT, type: 'r' },
+                    // Final Gauntlet (All modes)
+                    { x: 5000, y: ROOF_HEIGHT, type: 'p_ship' },
+                    { x: 5300, y: GROUND_Y - OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 5300, y: ROOF_HEIGHT + OBSTACLE_SIZE*3, type: 'b' },
+                    { x: 5600, y: ROOF_HEIGHT, type: 'p_ball' },
+                    { x: 5900, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 6000, y: ROOF_HEIGHT, type: 'r' },
+                    { x: 6300, y: ROOF_HEIGHT, type: 'p_ufo' },
+                    { x: 6600, y: GROUND_Y - OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 6800, y: ROOF_HEIGHT + OBSTACLE_SIZE*2, type: 'b' },
+                    { x: 7100, y: ROOF_HEIGHT, type: 'p_cube' },
+                    { x: 7400, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                    { x: 7450, y: GROUND_Y - OBSTACLE_SIZE, type: 's' },
+                ]
+            }
+        ];
+
+        // Format level data into usable objects
+        const levelData = levelDefinitions.map(levelDef => {
+            const obstacles = levelDef.layout.map(obs => {
+                let portalHeight = GROUND_Y - ROOF_HEIGHT;
+                return {
+                    x: obs.x,
+                    // Portals span the whole height
+                    y: (obs.type.startsWith('p_')) ? ROOF_HEIGHT : obs.y, 
+                    width: OBSTACLE_SIZE,
+                    // Portals span the whole height
+                    height: (obs.type.startsWith('p_')) ? portalHeight : OBSTACLE_SIZE,
+                    type: obs.type
+                };
+            });
+            const goal = {
+                x: levelDef.length,
+                y: 0,
+                width: 100,
+                height: canvas.height
+            };
+            return { obstacles, goal };
+        });
+
+        // --- Firebase Functions ---
+        async function initFirebase() {
+            try {
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                setLogLevel('Debug'); // For console logs
+
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        isAuthReady = true;
+                        await loadProgress(); // Load progress
+                        initMenu(); // Now init menu
+                    } else {
+                        // No user, sign in
+                        try {
+                            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                                await signInWithCustomToken(auth, __initial_auth_token);
+                            } else {
+                                await signInAnonymously(auth);
+                            }
+                            // onAuthStateChanged will be called again with the new user
+                        } catch (authError) {
+                            console.error("Error signing in:", authError);
+                            // Fallback for local testing
+                            userId = 'local-user';
+                            isAuthReady = true;
+                            await loadProgress();
+                            initMenu();
+                        }
+                    }
+                });
+            } catch (e) {
+                console.error("Firebase init error:", e);
+                // Fallback for local testing
+                userId = 'local-user';
+                isAuthReady = true;
+                initMenu();
+            }
+        }
+
+        async function loadProgress() {
+            if (!isAuthReady || !userId) return;
+            // Use a private path for user data
+            const progressDocRef = doc(db, `artifacts/${appId}/users/${userId}/gameData/progress`);
+            try {
+                const docSnap = await getDoc(progressDocRef);
+                if (docSnap.exists()) {
+                    highestLevelUnlocked = docSnap.data().highestLevelUnlocked || 0;
+                } else {
+                    // No doc, create one
+                    highestLevelUnlocked = 0;
+                    await setDoc(progressDocRef, { highestLevelUnlocked: 0 });
+                }
+            } catch (e) {
+                console.error("Error loading progress: ", e);
+                highestLevelUnlocked = 0; // Default to 0 on error
+            }
+        }
+
+        async function saveProgress(levelIndex) {
+            if (!isAuthReady || !userId) return;
+            if (levelIndex > highestLevelUnlocked) {
+                highestLevelUnlocked = levelIndex;
+                const progressDocRef = doc(db, `artifacts/${appId}/users/${userId}/gameData/progress`);
+                try {
+                    // Use setDoc with merge: true or just setDoc to overwrite
+                    await setDoc(progressDocRef, { highestLevelUnlocked: highestLevelUnlocked });
+                } catch (e) {
+                    console.error("Error saving progress: ", e);
+                }
+            }
+        }
+
+
+        // --- Helper Functions ---
+        
+        function initBackground() {
+            backgroundStars = [];
+            for (let i = 0; i < 100; i++) {
+                backgroundStars.push({
+                    // Spread stars across the longest level
+                    x: Math.random() * (levelData[levelData.length-1].goal.x + 2000), 
+                    y: Math.random() * canvas.height,
+                    size: Math.random() * 2 + 1,
+                    speed: Math.random() * 0.5 + 0.1 // Parallax speed
+                });
+            }
+        }
+
+        function initMenu() {
+            if (!isAuthReady) { // Wait for firebase
+                levelSelectContainer.innerHTML = '<p class="text-white col-span-3 text-center">Authenticating...</p>';
+                return;
+            }
+
+            levelSelectContainer.innerHTML = ''; // Clear existing buttons
+            levelData.forEach((level, index) => {
+                const btn = document.createElement('button');
+                btn.innerText = `Level ${index + 1}`;
+                
+                if (index <= highestLevelUnlocked) {
+                    btn.className = 'btn-neon text-xl py-4 px-6 rounded-lg';
+                    btn.onclick = () => startGame(index);
+                    btn.disabled = false;
+                } else {
+                    btn.className = 'btn-locked text-xl py-4 px-6 rounded-lg';
+                    btn.disabled = true;
+                    btn.innerText += ' (Locked)';
+                }
+                levelSelectContainer.appendChild(btn);
+            });
+
+            gameState = GAME_STATES.MENU;
+            levelSelectScreen.style.display = 'flex';
+            gameOverScreen.style.display = 'none';
+            levelCompleteScreen.style.display = 'none';
+            uiContainer.style.display = 'none';
+        }
+
+        function loadLevel(levelIndex) {
+            currentLevelIndex = levelIndex;
+            currentLevel = levelData[currentLevelIndex];
+            levelNameUI.innerText = currentLevelIndex + 1;
+            
+            player = {
+                x: 150,
+                y: GROUND_Y - PLAYER_SIZE,
+                width: PLAYER_SIZE,
+                height: PLAYER_SIZE,
+                vx: SCROLL_SPEED, // Player x velocity is the scroll speed
+                vy: 0,
+                isGrounded: true,
+                rotation: 0,
+                mode: 'cube', // Start as cube by default
+                gravityDirection: 1 // For ball mode
+            };
+            modeNameUI.innerText = "Cube";
+            cameraX = 0;
+            isPlayerHoldingJump = false; // Reset jump state
+        }
+
+        function startGame(levelIndex) {
+            loadLevel(levelIndex);
+            initBackground(); // Create stars for the level
+            gameState = GAME_STATES.PLAYING;
+            
+            levelSelectScreen.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            levelCompleteScreen.style.display = 'none';
+            uiContainer.style.display = 'block';
+
+            // Cancel any existing loop before starting a new one
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+            gameLoop();
+        }
+
+        function triggerGameOver() {
+            gameState = GAME_STATES.GAME_OVER;
+            gameOverScreen.style.display = 'flex';
+        }
+
+        function triggerLevelComplete() {
+            gameState = GAME_STATES.LEVEL_COMPLETE;
+            levelCompleteScreen.style.display = 'flex';
+
+            const nextLevelIndex = currentLevelIndex + 1;
+
+            // Save progress if this unlock is new
+            if (nextLevelIndex < levelData.length) {
+                saveProgress(nextLevelIndex); // Save the fact that the *next* level is now unlocked
+                nextLevelButton.style.display = 'block';
+                gameCompleteText.style.display = 'none';
+            } else {
+                // This was the last level
+                saveProgress(nextLevelIndex); // Save progress
+                nextLevelButton.style.display = 'none';
+                gameCompleteText.style.display = 'block';
+            }
+        }
+
+        function retryLevel() {
+            startGame(currentLevelIndex);
+        }
+
+        function nextLevel() {
+            startGame(currentLevelIndex + 1);
+        }
+
+        function backToMenu() {
+            initMenu(); // Re-run initMenu to show updated locked/unlocked levels
+        }
+
+        function jump() {
+            // This function is ONLY for the cube's jump
+            if (gameState === GAME_STATES.PLAYING && player.mode === 'cube' && player.isGrounded) {
+                player.vy = JUMP_STRENGTH;
+                player.isGrounded = false;
+            }
+        }
+
+        // --- New Mode Controls ---
+        function ufoFlap() {
+             if (gameState === GAME_STATES.PLAYING && player.mode === 'ufo') {
+                player.vy = UFO_FLAP_STRENGTH;
+             }
+        }
+
+        function ballFlipGravity() {
+            if (gameState === GAME_STATES.PLAYING && player.mode === 'ball' && player.isGrounded) {
+                player.gravityDirection *= -1; // Flip gravity
+                player.isGrounded = false; // No double-jumps
+            }
+        }
+
+        // --- Collision Detection (AABB) ---
+        function checkCollision(rect1, rect2) {
+            return (
+                rect1.x < rect2.x + rect2.width &&
+                rect1.x + rect1.width > rect2.x &&
+                rect1.y < rect2.y + rect2.height &&
+                rect1.y + rect1.height > rect2.y
+            );
+        }
+
+        // --- Game Loop ---
+        function update() {
+            if (gameState !== GAME_STATES.PLAYING) return;
+
+            // Move player forward
+            player.x += player.vx;
+            
+            // Reset grounded state, will be set true by collisions if applicable
+            player.isGrounded = false;
+
+            // --- Update Player Based on Mode ---
+            if (player.mode === 'cube') {
+                // --- Cube Physics ---
+                player.vy += GRAVITY;
+                player.y += player.vy;
+                
+                // Rotation
+                if (player.isGrounded) {
+                    player.rotation = Math.round(player.rotation / (Math.PI / 2)) * (Math.PI / 2);
+                    player.rotation += (SCROLL_SPEED * 0.02); // Roll on ground
+                } else {
+                    player.rotation += (SCROLL_SPEED * 0.05); // Tumble in air
+                }
+                
+                // Ground collision
+                if (player.y + player.height > GROUND_Y) {
+                    player.y = GROUND_Y - player.height;
+                    player.vy = 0;
+                    if (!player.isGrounded) { // Just landed
+                        player.rotation = Math.round(player.rotation / (Math.PI / 2)) * (Math.PI / 2);
+                    }
+                    player.isGrounded = true;
+                }
+                
+                // Roof collision (solid roof)
+                if (player.y < ROOF_HEIGHT) {
+                    triggerGameOver(); // Hitting the ceiling is a crash
+                    return;
+                }
+
+            } else if (player.mode === 'ship') {
+                // --- Ship Physics ---
+                if (isPlayerHoldingJump) {
+                    player.vy -= SHIP_LIFT; // Apply lift
+                } else {
+                    player.vy += GRAVITY; // Apply gravity
+                }
+
+                // Clamp ship speed
+                if (player.vy > SHIP_MAX_FALL_SPEED) player.vy = SHIP_MAX_FALL_SPEED;
+                if (player.vy < SHIP_MAX_LIFT_SPEED) player.vy = SHIP_MAX_LIFT_SPEED;
+
+                player.y += player.vy;
+                
+                // Ship rotation based on velocity (tilt)
+                player.rotation = player.vy * 0.05; 
+                
+                // Ship ground/roof collisions = GAME OVER
+                if (player.y + player.height > GROUND_Y) {
+                    triggerGameOver();
+                    return;
+                }
+                if (player.y < ROOF_HEIGHT) {
+                    triggerGameOver();
+                    return;
+                }
+
+            } else if (player.mode === 'ufo') {
+                // --- UFO Physics ---
+                player.vy += GRAVITY; // Always apply gravity
+                player.y += player.vy;
+                
+                // UFO ground/roof collisions = GAME OVER
+                if (player.y + player.height > GROUND_Y) {
+                    triggerGameOver();
+                    return;
+                }
+                if (player.y < ROOF_HEIGHT) {
+                    triggerGameOver();
+                    return;
+                }
+
+            } else if (player.mode === 'ball') {
+                // --- Ball Physics ---
+                player.vy += (GRAVITY * player.gravityDirection); // Apply gravity (normal or inverted)
+                player.y += player.vy;
+
+                // Ball rotation
+                player.rotation += (SCROLL_SPEED * 0.03) * player.gravityDirection;
+
+                // Ground collision (normal gravity)
+                if (player.gravityDirection === 1 && player.y + player.height > GROUND_Y) {
+                    player.y = GROUND_Y - player.height;
+                    player.vy = 0;
+                    player.isGrounded = true;
+                }
+                
+                // Roof collision (inverted gravity)
+                if (player.gravityDirection === -1 && player.y < ROOF_HEIGHT) {
+                    player.y = ROOF_HEIGHT;
+                    player.vy = 0;
+                    player.isGrounded = true;
+                }
+
+                // Hitting the opposite surface is deadly
+                if (player.gravityDirection === 1 && player.y < ROOF_HEIGHT) {
+                    triggerGameOver();
+                    return;
+                }
+                if (player.gravityDirection === -1 && player.y + player.height > GROUND_Y) {
+                    triggerGameOver();
+                    return;
+                }
+            }
+
+            // --- Obstacle Collisions (Apply to ALL modes) ---
+            for (const obs of currentLevel.obstacles) {
+                if (checkCollision(player, obs)) {
+                    // Spikes are always deadly
+                    if (obs.type === 's' || obs.type === 'r') {
+                        triggerGameOver();
+                        return;
+                    }
+                    // Portals change mode
+                    else if (obs.type === 'p_ship') {
+                        if (player.mode !== 'ship') {
+                           player.mode = 'ship';
+                           player.vy = 0; // Reset vertical velocity on change
+                           modeNameUI.innerText = "Ship";
+                           player.gravityDirection = 1; // Reset gravity
+                        }
+                    } 
+                    else if (obs.type === 'p_cube') {
+                        if (player.mode !== 'cube') {
+                            player.mode = 'cube';
+                            modeNameUI.innerText = "Cube";
+                            player.gravityDirection = 1; // Reset gravity
+                        }
+                    }
+                    else if (obs.type === 'p_ufo') {
+                        if (player.mode !== 'ufo') {
+                            player.mode = 'ufo';
+                            player.vy = 0;
+                            modeNameUI.innerText = "UFO";
+                            player.gravityDirection = 1; // Reset gravity
+                        }
+                    }
+                    else if (obs.type === 'p_ball') {
+                        if (player.mode !== 'ball') {
+                            player.mode = 'ball';
+                            player.vy = 0;
+                            modeNameUI.innerText = "Ball";
+                            player.gravityDirection = 1; // Reset gravity
+                        }
+                    }
+                    // Blocks (type 'b')
+                    else if (obs.type === 'b') {
+                        if (player.mode === 'cube') {
+                            // Cube block collision
+                            const playerPrevBottom = (player.y - player.vy) + player.height;
+                            if (player.vy >= 0 && playerPrevBottom <= obs.y + 1) { // Landed on top
+                                player.y = obs.y - player.height;
+                                player.vy = 0;
+                                if (!player.isGrounded) {
+                                    player.rotation = Math.round(player.rotation / (Math.PI / 2)) * (Math.PI / 2);
+                                }
+                                player.isGrounded = true;
+                            } else {
+                                // Hit side or bottom
+                                triggerGameOver();
+                                return;
+                            }
+                        } else if (player.mode === 'ball') {
+                            // Ball block collision
+                            const playerPrevBottom = (player.y - player.vy) + player.height;
+                            const playerPrevTop = (player.y - player.vy);
+
+                            if (player.gravityDirection === 1 && player.vy >= 0 && playerPrevBottom <= obs.y + 1) {
+                                // Landed on top (normal gravity)
+                                player.y = obs.y - player.height;
+                                player.vy = 0;
+                                player.isGrounded = true;
+                            } else if (player.gravityDirection === -1 && player.vy <= 0 && playerPrevTop >= obs.y + obs.height - 1) {
+                                // Landed on bottom (inverted gravity)
+                                player.y = obs.y + obs.height;
+                                player.vy = 0;
+                                player.isGrounded = true;
+                            } else {
+                                // Hit side
+                                triggerGameOver();
+                                return;
+                            }
+                        } else {
+                            // Ship/UFO block collision (any side is deadly)
+                            triggerGameOver();
+                            return;
+                        }
+                    }
+                }
+            }
+            
+            // Goal collision
+            if (checkCollision(player, currentLevel.goal)) {
+                triggerLevelComplete();
+                return;
+            }
+            
+            // Update camera to follow player
+            cameraX = player.x - 150;
+        }
+
+        // --- Draw Functions ---
+
+        function drawSpike(x, y, size, direction) {
+            ctx.fillStyle = '#f00'; // Neon red
+            const triWidth = size / 2; // Two triangles per spike block
+            
+            if (direction === 'up') { // Ground spike
+                ctx.beginPath();
+                ctx.moveTo(x, y + size);
+                ctx.lineTo(x + triWidth / 2, y);
+                ctx.lineTo(x + triWidth, y + size);
+                ctx.closePath();
+                ctx.fill();
+                
+                ctx.beginPath();
+                ctx.moveTo(x + triWidth, y + size);
+                ctx.lineTo(x + triWidth + triWidth / 2, y);
+                ctx.lineTo(x + 2 * triWidth, y + size);
+                ctx.closePath();
+                ctx.fill();
+            } else { // Roof spike
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + triWidth / 2, y + size);
+                ctx.lineTo(x + triWidth, y);
+                ctx.closePath();
+                ctx.fill();
+                
+                ctx.beginPath();
+                ctx.moveTo(x + triWidth, y);
+                ctx.lineTo(x + triWidth + triWidth / 2, y + size);
+                ctx.lineTo(x + 2 * triWidth, y);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+        
+        function drawPortal(obs, color, text) {
+            ctx.fillStyle = `rgba(${color}, 0.3)`;
+            ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+            ctx.font = '20px "Press Start 2P"';
+            ctx.fillStyle = '#fff';
+            ctx.save();
+            ctx.translate(obs.x + obs.width / 2, obs.y + obs.height / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // --- Draw Background Stars (Parallax) ---
+            ctx.fillStyle = 'rgba(0, 255, 255, 0.5)'; // Cyan stars
+            for (const star of backgroundStars) {
+                const parallaxX = star.x - (cameraX * star.speed);
+                // Use modulo to wrap stars around the canvas width
+                const screenX = ((parallaxX % (canvas.width + 200)) + (canvas.width + 200)) % (canvas.width + 200) - 100; // Wrap with margin
+                if (star.y < GROUND_Y && star.y > ROOF_HEIGHT) { // Only draw in play area
+                    ctx.fillRect(screenX, star.y, star.size, star.size);
+                }
+            }
+
+            // Save context and translate for camera
+            ctx.save();
+            ctx.translate(-cameraX, 0);
+
+            // --- Draw Ground ---
+            ctx.fillStyle = '#0ff'; // Main color
+            ctx.fillRect(0, GROUND_Y, currentLevel.goal.x + 2000, canvas.height - GROUND_Y);
+            ctx.fillStyle = '#fff'; // Top line
+            ctx.fillRect(0, GROUND_Y, currentLevel.goal.x + 2000, 3);
+
+            // --- Draw Roof ---
+            ctx.fillStyle = '#0ff';
+            ctx.fillRect(0, 0, currentLevel.goal.x + 2000, ROOF_HEIGHT);
+            ctx.fillStyle = '#fff'; // Bottom line
+            ctx.fillRect(0, ROOF_HEIGHT - 3, currentLevel.goal.x + 2000, 3);
+
+
+            // --- Draw Goal ---
+            ctx.fillStyle = 'rgba(0, 255, 0, 0.4)';
+            ctx.fillRect(currentLevel.goal.x, currentLevel.goal.y, currentLevel.goal.width, currentLevel.goal.height);
+            ctx.fillStyle = '#0f0';
+            ctx.font = '30px "Press Start 2P"';
+            ctx.fillText('FINISH', currentLevel.goal.x - 20, canvas.height / 2);
+
+            // --- Draw Obstacles ---
+            for (const obs of currentLevel.obstacles) {
+                if (obs.type === 'b') {
+                    // Block
+                    ctx.fillStyle = '#f0f'; // Neon pink
+                    ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+                    // Inner Bevel
+                    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+                    ctx.fillRect(obs.x + 5, obs.y + 5, obs.width - 10, obs.height - 10);
+                    // Outer glow/stroke
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+                } else if (obs.type === 's') {
+                    drawSpike(obs.x, obs.y, obs.width, 'up');
+                } else if (obs.type === 'r') {
+                    drawSpike(obs.x, obs.y, obs.width, 'down');
+                } else if (obs.type === 'p_ship') {
+                    drawPortal(obs, '0, 255, 255', 'SHIP'); // Cyan
+                } else if (obs.type === 'p_cube') {
+                    drawPortal(obs, '0, 255, 0', 'CUBE'); // Green
+                } else if (obs.type === 'p_ufo') {
+                    drawPortal(obs, '255, 255, 0', 'UFO'); // Yellow
+                } else if (obs.type === 'p_ball') {
+                    drawPortal(obs, '255, 0, 255', 'BALL'); // Magenta
+                }
+            }
+
+            // --- Draw Player ---
+            ctx.save();
+            // Translate to the player's center for rotation
+            ctx.translate(player.x + player.width / 2, player.y + player.height / 2);
+            ctx.rotate(player.rotation);
+            
+            if (player.mode === 'cube') {
+                // Draw outer box
+                ctx.fillStyle = '#0f0'; // Neon green
+                ctx.fillRect(-player.width / 2, -player.height / 2, player.width, player.height);
+                
+                // Draw inner bevel
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(-player.width / 2 + 5, -player.height / 2 + 5, player.width - 10, player.height - 10);
+                
+                // Draw "eye"
+                ctx.fillStyle = '#111';
+                ctx.fillRect(player.width * 0.1, -player.height * 0.2, 10, 10); // Centered eye
+                ctx.fillStyle = '#fff'; // Pupil
+                ctx.fillRect(player.width * 0.1 + 3, -player.height * 0.2 + 3, 4, 4);
+
+            } else if (player.mode === 'ship') {
+                // Draw ship (triangle)
+                ctx.fillStyle = '#f0a'; // Bright magenta
+                ctx.beginPath();
+                ctx.moveTo(player.width / 2, 0); // Nose
+                ctx.lineTo(-player.width / 2, -player.height / 2 + 5); // Top-back
+                ctx.lineTo(-player.width / 2, player.height / 2 - 5); // Bottom-back
+                ctx.closePath();
+                ctx.fill();
+                
+                // Window
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(player.width * 0.1 - 5, -player.height * 0.1 - 4, 8, 8);
+                
+                // Flame
+                if (isPlayerHoldingJump) {
+                    ctx.fillStyle = (Math.random() > 0.5) ? '#ff0' : '#f80';
+                    ctx.fillRect(-player.width / 2 - 10, -player.height / 4, Math.random() * 5 + 10, player.height / 2);
+                }
+            } else if (player.mode === 'ufo') {
+                // Draw UFO (Saucer)
+                ctx.fillStyle = '#ff0'; // Yellow
+                // Dome
+                ctx.beginPath();
+                ctx.arc(0, 0, player.width / 3, Math.PI, 0);
+                ctx.fill();
+                // Body
+                ctx.beginPath();
+                ctx.ellipse(0, 0, player.width / 2, player.height / 4, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Window
+                ctx.fillStyle = '#111';
+                ctx.beginPath();
+                ctx.arc(0, -player.height / 8, player.width / 6, Math.PI, 0);
+                ctx.fill();
+            } else if (player.mode === 'ball') {
+                // Draw Ball (Circle)
+                ctx.fillStyle = '#f0f'; // Magenta
+                ctx.beginPath();
+                ctx.arc(0, 0, player.width / 2, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Inner bevel
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, player.width / 2 - 5, 0, Math.PI * 2);
+                ctx.stroke();
+
+                // Draw "eye" that flips with gravity
+                ctx.fillStyle = '#111';
+                ctx.fillRect(player.width * 0.1, -player.height * 0.2 * player.gravityDirection, 10, 10); // Centered eye
+                ctx.fillStyle = '#fff'; // Pupil
+                ctx.fillRect(player.width * 0.1 + 3, -player.height * 0.2 * player.gravityDirection + 3, 4, 4);
+            }
+
+            ctx.restore(); // Restore from player rotation
+            
+            // Restore context from camera
+            ctx.restore();
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            
+            // Only continue loop if game is active
+            if (gameState === GAME_STATES.PLAYING) {
+                animationFrameId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        // --- Event Listeners ---
+        function handleInputStart(e) {
+            e.preventDefault();
+            if (gameState !== GAME_STATES.PLAYING) return;
+            isPlayerHoldingJump = true;
+            
+            if (player.mode === 'cube') {
+                jump(); // Cube jumps on press
+            } else if (player.mode === 'ufo') {
+                ufoFlap(); // UFO flaps on press
+            } else if (player.mode === 'ball') {
+                ballFlipGravity(); // Ball flips on press
+            }
+            // Ship lift is handled by the update loop checking isPlayerHoldingJump
+        }
+        
+        function handleInputEnd(e) {
+            e.preventDefault();
+            isPlayerHoldingJump = false;
+        }
+
+        // Keyboard
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+                if (!isPlayerHoldingJump) { // Prevent re-triggering jump
+                    handleInputStart(e);
+                }
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+                handleInputEnd(e);
+            }
+        });
+        
+        // Mouse & Touch
+        canvas.addEventListener('mousedown', handleInputStart);
+        canvas.addEventListener('mouseup', handleInputEnd);
+        canvas.addEventListener('touchstart', handleInputStart, { passive: false });
+        canvas.addEventListener('touchend', handleInputEnd, { passive: false });
+        
+        // UI Button Listeners
+        retryButton.addEventListener('click', retryLevel);
+        nextLevelButton.addEventListener('click', nextLevel);
+        menuButtonGameOver.addEventListener('click', backToMenu);
+        menuButtonComplete.addEventListener('click', backToMenu);
+
+        // --- Start Game ---
+        initFirebase(); // Start Firebase auth, which will then call initMenu()
+    </script>
+</body>
+</html>
